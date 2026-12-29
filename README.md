@@ -25,6 +25,7 @@
 - **Smart Tab Filtering**: Automatically filters out empty pages (`about:blank`, new tab pages) and deduplicates identical URLs when saving, keeping your live browser tabs untouched.
 - **Instant Restore**: Reopen an entire tab session in a new window with a single click, or expand the session card to view and open individual links.
 - **Rename Sessions**: Rename any saved session inline via the edit (pencil) icon on its card header.
+- **Import & Export**: Export an individual session (from the expanded card) or all saved sessions (from Settings) as JSON, and import a single session or full backup file back in.
 - **Add Tabs to Saved Sessions**:
   - **1-Click Active Tab Add**: Click the `+` icon on any session card header to immediately append your currently active tab.
   - **Custom URL Input**: Expand any session to manually input specific URLs and custom titles.
@@ -109,6 +110,7 @@ To install the unpacked extension in developer mode:
 Click the **Settings (`⚙`)** icon in the top-right corner of the extension to configure:
 - **Maximum saved sessions**: Adjust the FIFO session retention limit (1–100), with a confirmation prompt before pruning older sessions.
 - **Theme mode**: Choose between **System Default**, **Light Mode**, or **Dark Mode**.
+- **Backup & transfer**: Export all saved sessions to JSON, or import a single session or backup JSON file (prompts before increasing the session limit or pruning).
 - **Clear All Saved Sessions**: One-click reset to purge all saved session data.
 
 ---

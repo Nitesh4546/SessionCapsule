@@ -102,6 +102,30 @@
           </div>
         </div>
 
+        <div class="settings-group data-backup-group">
+          <label>Backup &amp; transfer</label>
+          <div class="helper-text">Export all sessions to a JSON file, or import a single session or backup file.</div>
+          <div class="backup-actions">
+            <button id="export-all-btn" class="btn secondary-btn" type="button">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Export All
+            </button>
+            <button id="import-sessions-btn" class="btn secondary-btn" type="button">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              Import JSON
+            </button>
+            <input type="file" id="import-sessions-input" class="hidden" accept=".json,application/json" aria-label="Import sessions JSON file">
+          </div>
+        </div>
+
         <div class="settings-group danger-zone">
           <h3>Reset options</h3>
           <p class="helper-text">These actions are permanent and cannot be undone.</p>

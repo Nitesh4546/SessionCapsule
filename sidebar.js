@@ -21,6 +21,9 @@ const toggleSettingsBtn = document.getElementById('toggle-settings-btn');
 const closeSettingsBtn = document.getElementById('close-settings-btn');
 const settingsPanel = document.getElementById('settings-panel');
 const maxSessionsInput = document.getElementById('max-sessions-input');
+const exportAllBtn = document.getElementById('export-all-btn');
+const importSessionsBtn = document.getElementById('import-sessions-btn');
+const importSessionsInput = document.getElementById('import-sessions-input');
 const clearAllBtn = document.getElementById('clear-all-btn');
 const toastContainer = document.getElementById('toast-container');
 const sessionTagsInput = document.getElementById('session-tags-input');
@@ -166,6 +169,17 @@ function setupEventListeners() {
         showToast(`Theme set to ${selectedTheme === 'system' ? 'System Default' : selectedTheme === 'light' ? 'Light Mode' : 'Dark Mode'}.`, 'success');
       });
     });
+  }
+
+  // Settings: Export & Import
+  if (exportAllBtn) {
+    exportAllBtn.addEventListener('click', exportAllSessions);
+  }
+  if (importSessionsBtn && importSessionsInput) {
+    importSessionsBtn.addEventListener('click', () => {
+      importSessionsInput.click();
+    });
+    importSessionsInput.addEventListener('change', handleImportFile);
   }
 
   // Settings: Reset All
@@ -534,6 +548,191 @@ function clearSchedule(sessionId, notify = true) {
       showToast("Schedule removed.", "success");
     }
   });
+}
+
+// ---- Import & Export Helpers ----
+function sanitizeFilename(name) {
+  const cleaned = String(name || 'session')
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return cleaned || 'session';
+}
+
+function getDateStamp() {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function buildExportPayload(sessionsArray) {
+  return {
+    app: 'Session Capsule',
+    version: 2,
+    exportedAt: Date.now(),
+    sessions: sessionsArray
+  };
+}
+
+function downloadJson(payload, filename) {
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportAllSessions() {
+  if (savedSessions.length === 0) {
+    showToast("No saved sessions to export.", "danger");
+    return;
+  }
+  const filename = `session-capsule-backup-${getDateStamp()}.json`;
+  downloadJson(buildExportPayload(savedSessions), filename);
+  showToast(`Exported ${savedSessions.length} session${savedSessions.length === 1 ? '' : 's'}.`, "success");
+}
+
+function exportSingleSession(sessionId) {
+  const session = savedSessions.find(s => s.id === sessionId);
+  if (!session) {
+    showToast("Session not found.", "danger");
+    return;
+  }
+  const filename = `session-capsule-${sanitizeFilename(session.name)}.json`;
+  downloadJson(buildExportPayload([session]), filename);
+  showToast(`Exported "${session.name}".`, "success");
+}
+
+function normalizeImportedSession(raw, index, existingIds) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray(raw.tabs)) return null;
+
+  const validTabs = raw.tabs
+    .map((t) => {
+      if (!t || typeof t !== 'object') return null;
+      const url = typeof t.url === 'string' ? t.url.trim() : '';
+      if (!url || isBlankUrl(url)) return null;
+      const title = (typeof t.title === 'string' && t.title.trim()) ? t.title.trim() : url;
+      const favIconUrl = typeof t.favIconUrl === 'string' ? t.favIconUrl : '';
+      return { title, url, favIconUrl };
+    })
+    .filter(Boolean);
+
+  if (validTabs.length === 0) return null;
+
+  const timestamp = (typeof raw.timestamp === 'number' && !isNaN(raw.timestamp))
+    ? raw.timestamp
+    : Date.now() + index;
+
+  let id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : '';
+  if (!id || existingIds.has(id)) {
+    id = `session_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  existingIds.add(id);
+
+  const name = (typeof raw.name === 'string' && raw.name.trim())
+    ? raw.name.trim()
+    : `Imported Session ${index + 1}`;
+
+  const tags = Array.isArray(raw.tags)
+    ? [...new Set(raw.tags.filter(t => typeof t === 'string').map(t => t.trim().toLowerCase()).filter(Boolean))]
+    : [];
+
+  return { id, name, timestamp, tags, tabs: validTabs };
+}
+
+function handleImportFile(event) {
+  const input = event.target;
+  const file = input && input.files ? input.files[0] : null;
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onerror = () => {
+    input.value = '';
+    showToast("Failed to read the selected file.", "danger");
+  };
+  reader.onload = () => {
+    input.value = '';
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result || ''));
+    } catch (e) {
+      showToast("Invalid JSON file.", "danger");
+      return;
+    }
+
+    let rawList = [];
+    if (Array.isArray(parsed)) {
+      rawList = parsed;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.sessions)) {
+      rawList = parsed.sessions;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.tabs)) {
+      rawList = [parsed];
+    } else {
+      showToast("Unrecognized session file format.", "danger");
+      return;
+    }
+
+    const existingIds = new Set(savedSessions.map(s => s.id));
+    const imported = rawList
+      .map((item, idx) => normalizeImportedSession(item, idx, existingIds))
+      .filter(Boolean);
+
+    if (imported.length === 0) {
+      showToast("No valid sessions found in file.", "danger");
+      return;
+    }
+
+    const totalAfterImport = savedSessions.length + imported.length;
+    const updates = {};
+
+    if (totalAfterImport > maxSessionsLimit) {
+      const targetLimit = Math.min(totalAfterImport, 100);
+      const willPrune = totalAfterImport > 100 ? totalAfterImport - 100 : 0;
+      const msg = willPrune > 0
+        ? `Importing ${imported.length} session${imported.length === 1 ? '' : 's'} exceeds the maximum limit of 100. Increase your limit to 100 and prune ${willPrune} oldest session${willPrune === 1 ? '' : 's'}?`
+        : `Importing ${imported.length} session${imported.length === 1 ? '' : 's'} exceeds your limit of ${maxSessionsLimit}. Increase your limit to ${targetLimit} to keep all sessions?`;
+
+      if (!confirm(msg)) {
+        return;
+      }
+
+      maxSessionsLimit = targetLimit;
+      if (maxSessionsInput) maxSessionsInput.value = maxSessionsLimit;
+      updates.max_sessions = maxSessionsLimit;
+    }
+
+    const merged = [...savedSessions, ...imported];
+    if (merged.length > maxSessionsLimit) {
+      const overflow = merged.length - maxSessionsLimit;
+      const removed = merged.splice(0, overflow);
+      removed.forEach((s) => {
+        clearSchedule(s.id, false);
+        expandedSessionIds.delete(s.id);
+        openScheduleSessionIds.delete(s.id);
+        if (renamingSessionId === s.id) renamingSessionId = null;
+      });
+    }
+
+    savedSessions = merged;
+    updates.saved_sessions = savedSessions;
+
+    chrome.storage.local.set(updates, () => {
+      renderSessions();
+      settingsPanel.classList.remove('open');
+      showToast(`Imported ${imported.length} session${imported.length === 1 ? '' : 's'}!`, "success");
+    });
+  };
+
+  reader.readAsText(file);
 }
 
 // Clear all Saved Sessions
@@ -1053,6 +1252,14 @@ function renderSessions() {
           </svg>
           <span>Add URL</span>
         </button>
+        <button class="add-tab-action-btn export-session-btn" title="Export this session as JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Export</span>
+        </button>
       </div>
       <form class="custom-url-form hidden" autocomplete="off">
         <div class="custom-url-inputs">
@@ -1070,6 +1277,12 @@ function renderSessions() {
       e.preventDefault();
       e.stopPropagation();
       addActiveTabToSession(session.id);
+    });
+
+    addTabContainer.querySelector('.export-session-btn').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exportSingleSession(session.id);
     });
 
     const customUrlForm = addTabContainer.querySelector('.custom-url-form');

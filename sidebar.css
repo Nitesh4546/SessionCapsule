@@ -1104,6 +1104,25 @@ body {
   background-color: var(--bg-surface);
 }
 
+.data-backup-group {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 18px;
+  margin-top: 4px;
+}
+
+.backup-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.backup-actions .btn {
+  flex: 1;
+  height: 36px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
 .danger-zone {
   border-top: 1px solid var(--border-subtle);
   padding-top: 18px;
