@@ -8,6 +8,7 @@
   --bg-app: #ffffff;
   --bg-surface: #ffffff;
   --bg-subtle: #f8f9fa;
+  --bg-details: #fafbfc;
   --bg-hover: #f1f3f4;
   --bg-active: #e8eaed;
   
@@ -61,6 +62,7 @@
     --bg-app: #202124;
     --bg-surface: #292a2d;
     --bg-subtle: #2d2f34;
+    --bg-details: #2d2f34;
     --bg-hover: #35363a;
     --bg-active: #4a4d51;
     
@@ -96,6 +98,7 @@
   --bg-app: #202124;
   --bg-surface: #292a2d;
   --bg-subtle: #2d2f34;
+  --bg-details: #2d2f34;
   --bg-hover: #35363a;
   --bg-active: #4a4d51;
   
@@ -130,6 +133,7 @@
   --bg-app: #ffffff;
   --bg-surface: #ffffff;
   --bg-subtle: #f8f9fa;
+  --bg-details: #fafbfc;
   --bg-hover: #f1f3f4;
   --bg-active: #e8eaed;
   
@@ -604,6 +608,11 @@ body {
   color: var(--text-primary);
 }
 
+.action-btn.rename-btn:hover {
+  color: var(--accent-primary);
+  background-color: var(--accent-subtle);
+}
+
 .action-btn.add-tab-btn:hover {
   color: var(--accent-primary);
   background-color: var(--accent-subtle);
@@ -708,19 +717,69 @@ body {
   background-color: var(--danger-subtle);
 }
 
+/* Inline Session Rename Form */
+.rename-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 2px;
+}
+
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-focus);
+  border-radius: 6px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+.rename-action-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.rename-action-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.rename-action-btn.rename-save-btn:hover {
+  color: var(--success-primary);
+  background-color: var(--success-subtle);
+}
+
+.rename-action-btn.rename-cancel-btn:hover {
+  color: var(--danger-primary);
+  background-color: var(--danger-subtle);
+}
+
 /* Session Details Accordion */
 .session-card-details {
   border-top: 1px solid var(--border-subtle);
   max-height: 0;
   overflow: hidden;
   transition: max-height var(--transition-normal);
-  background-color: #fafbfc;
-}
-
-@media (prefers-color-scheme: dark) {
-  .session-card-details {
-    background-color: var(--bg-subtle);
-  }
+  background-color: var(--bg-details);
 }
 
 .session-card.expanded .session-card-details {
@@ -1043,6 +1102,25 @@ body {
 .settings-group select:focus {
   border-color: var(--border-focus);
   background-color: var(--bg-surface);
+}
+
+.data-backup-group {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 18px;
+  margin-top: 4px;
+}
+
+.backup-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.backup-actions .btn {
+  flex: 1;
+  height: 36px;
+  padding: 6px 12px;
+  font-size: 12.5px;
 }
 
 .danger-zone {

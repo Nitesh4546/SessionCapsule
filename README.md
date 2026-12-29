@@ -24,6 +24,8 @@
 - **1-Click Window Capture**: Save all open tabs in your active window instantly with an automatically generated timestamp name (`Session-YYYY-MM-DD-HH-MM`) or custom session name.
 - **Smart Tab Filtering**: Automatically filters out empty pages (`about:blank`, new tab pages) and deduplicates identical URLs when saving, keeping your live browser tabs untouched.
 - **Instant Restore**: Reopen an entire tab session in a new window with a single click, or expand the session card to view and open individual links.
+- **Rename Sessions**: Rename any saved session inline via the edit (pencil) icon on its card header.
+- **Import & Export**: Export an individual session (from the expanded card) or all saved sessions (from Settings) as JSON, and import a single session or full backup file back in.
 - **Add Tabs to Saved Sessions**:
   - **1-Click Active Tab Add**: Click the `+` icon on any session card header to immediately append your currently active tab.
   - **Custom URL Input**: Expand any session to manually input specific URLs and custom titles.
@@ -98,7 +100,7 @@ To install the unpacked extension in developer mode:
 2. Open your browser and navigate to `chrome://extensions/` (or `edge://extensions/`, `brave://extensions/`).
 3. Enable **Developer mode** using the toggle switch in the top-right corner.
 4. Click **Load unpacked** in the top-left toolbar.
-5. Select the project folder (or `SessionCapsule/v7.0` where `manifest.json` resides).
+5. Select the cloned project folder where `manifest.json` resides.
 6. Pin **Session Capsule** to your browser toolbar and click the icon to open the side panel!
 
 ---
@@ -106,7 +108,9 @@ To install the unpacked extension in developer mode:
 ## ⚙️ Settings & Customization
 
 Click the **Settings (`⚙`)** icon in the top-right corner of the extension to configure:
-- **Maximum saved sessions**: Adjust the FIFO session retention limit (1–100).
+- **Maximum saved sessions**: Adjust the FIFO session retention limit (1–100), with a confirmation prompt before pruning older sessions.
+- **Theme mode**: Choose between **System Default**, **Light Mode**, or **Dark Mode**.
+- **Backup & transfer**: Export all saved sessions to JSON, or import a single session or backup JSON file (prompts before increasing the session limit or pruning).
 - **Clear All Saved Sessions**: One-click reset to purge all saved session data.
 
 ---

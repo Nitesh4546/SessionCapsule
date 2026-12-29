@@ -8,6 +8,8 @@ let dedupeOnSave = true;
 let searchQuery = '';
 let schedules = [];
 const expandedSessionIds = new Set();
+const openScheduleSessionIds = new Set();
+let renamingSessionId = null;
 
 // DOM Elements
 const sessionNameInput = document.getElementById('session-name-input');
@@ -19,12 +21,16 @@ const toggleSettingsBtn = document.getElementById('toggle-settings-btn');
 const closeSettingsBtn = document.getElementById('close-settings-btn');
 const settingsPanel = document.getElementById('settings-panel');
 const maxSessionsInput = document.getElementById('max-sessions-input');
+const exportAllBtn = document.getElementById('export-all-btn');
+const importSessionsBtn = document.getElementById('import-sessions-btn');
+const importSessionsInput = document.getElementById('import-sessions-input');
 const clearAllBtn = document.getElementById('clear-all-btn');
 const toastContainer = document.getElementById('toast-container');
 const sessionTagsInput = document.getElementById('session-tags-input');
 const searchInput = document.getElementById('search-input');
 const appMain = document.querySelector('.app-main');
 const themeSelect = document.getElementById('theme-select');
+const versionText = document.getElementById('version-text');
 
 // Apply Theme Mode (system, light, dark)
 function applyTheme(theme) {
@@ -45,6 +51,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
 // Initialize Application Settings and Sessions
 async function initApp() {
+  // Sync footer version with manifest version when available
+  if (versionText && typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getManifest === 'function') {
+    const manifest = chrome.runtime.getManifest();
+    if (manifest && manifest.version) {
+      versionText.textContent = `Session Capsule v${manifest.version}`;
+    }
+  }
+
   // Update name input with auto-generated default
   refreshDefaultSessionName();
 
@@ -157,11 +171,22 @@ function setupEventListeners() {
     });
   }
 
+  // Settings: Export & Import
+  if (exportAllBtn) {
+    exportAllBtn.addEventListener('click', exportAllSessions);
+  }
+  if (importSessionsBtn && importSessionsInput) {
+    importSessionsBtn.addEventListener('click', () => {
+      importSessionsInput.click();
+    });
+    importSessionsInput.addEventListener('change', handleImportFile);
+  }
+
   // Settings: Reset All
   clearAllBtn.addEventListener('click', handleClearAll);
 
   // Allow saving by pressing Enter in input field
-  sessionNameInput.addEventListener('keypress', (e) => {
+  sessionNameInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       saveCurrentSession();
     }
@@ -291,7 +316,13 @@ function saveCurrentSession() {
   });
 }
 
-// Restore a Session (open all URLs in active window)
+// Check if a URL can be safely restored by extensions
+function isRestorableUrl(url) {
+  if (isBlankUrl(url)) return false;
+  return !/^(chrome|chrome-extension|edge|devtools|about):/i.test(url.trim());
+}
+
+// Restore a Session (open all valid URLs in a new window, matching scheduled restore)
 function restoreSession(sessionId) {
   const session = savedSessions.find(s => s.id === sessionId);
   if (!session) {
@@ -299,18 +330,49 @@ function restoreSession(sessionId) {
     return;
   }
 
-  const validTabs = (session.tabs || []).filter(tab => !isBlankUrl(tab.url));
-  if (validTabs.length === 0) {
-    showToast("No tabs in this session to restore.", "danger");
+  const urls = (session.tabs || [])
+    .map(tab => tab.url)
+    .filter(isRestorableUrl);
+
+  if (urls.length === 0) {
+    showToast("No restorable tabs in this session.", "danger");
     return;
   }
 
-  // Restore tabs in the active window
-  validTabs.forEach((tab) => {
-    chrome.tabs.create({ url: tab.url });
-  });
+  if (typeof chrome !== 'undefined' && chrome.windows && chrome.windows.create) {
+    chrome.windows.create({ url: urls });
+  } else if (typeof chrome !== 'undefined' && chrome.tabs && chrome.tabs.create) {
+    urls.forEach((url) => chrome.tabs.create({ url }));
+  }
 
-  showToast(`Restoring ${validTabs.length} tabs...`, "success");
+  showToast(`Restoring ${urls.length} tab${urls.length === 1 ? '' : 's'}...`, "success");
+}
+
+// Rename a Single Session
+function renameSession(sessionId, newName) {
+  const session = savedSessions.find(s => s.id === sessionId);
+  if (!session) return false;
+
+  const trimmed = (newName || '').trim();
+  if (!trimmed) {
+    showToast("Session name cannot be empty.", "danger");
+    return false;
+  }
+
+  if (session.name === trimmed) {
+    renamingSessionId = null;
+    renderSessions();
+    return true;
+  }
+
+  session.name = trimmed;
+  renamingSessionId = null;
+
+  chrome.storage.local.set({ saved_sessions: savedSessions }, () => {
+    renderSessions();
+    showToast(`Renamed to "${trimmed}"`, "success");
+  });
+  return true;
 }
 
 // Delete a Single Session
@@ -319,6 +381,8 @@ function deleteSession(sessionId) {
   if (sessionIndex === -1) return;
   clearSchedule(sessionId, false);
   expandedSessionIds.delete(sessionId);
+  openScheduleSessionIds.delete(sessionId);
+  if (renamingSessionId === sessionId) renamingSessionId = null;
 
   const sessionName = savedSessions[sessionIndex].name;
   savedSessions.splice(sessionIndex, 1);
@@ -486,6 +550,191 @@ function clearSchedule(sessionId, notify = true) {
   });
 }
 
+// ---- Import & Export Helpers ----
+function sanitizeFilename(name) {
+  const cleaned = String(name || 'session')
+    .toLowerCase()
+    .replace(/[^a-z0-9-_]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return cleaned || 'session';
+}
+
+function getDateStamp() {
+  const now = new Date();
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function buildExportPayload(sessionsArray) {
+  return {
+    app: 'Session Capsule',
+    version: 2,
+    exportedAt: Date.now(),
+    sessions: sessionsArray
+  };
+}
+
+function downloadJson(payload, filename) {
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportAllSessions() {
+  if (savedSessions.length === 0) {
+    showToast("No saved sessions to export.", "danger");
+    return;
+  }
+  const filename = `session-capsule-backup-${getDateStamp()}.json`;
+  downloadJson(buildExportPayload(savedSessions), filename);
+  showToast(`Exported ${savedSessions.length} session${savedSessions.length === 1 ? '' : 's'}.`, "success");
+}
+
+function exportSingleSession(sessionId) {
+  const session = savedSessions.find(s => s.id === sessionId);
+  if (!session) {
+    showToast("Session not found.", "danger");
+    return;
+  }
+  const filename = `session-capsule-${sanitizeFilename(session.name)}.json`;
+  downloadJson(buildExportPayload([session]), filename);
+  showToast(`Exported "${session.name}".`, "success");
+}
+
+function normalizeImportedSession(raw, index, existingIds) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (!Array.isArray(raw.tabs)) return null;
+
+  const validTabs = raw.tabs
+    .map((t) => {
+      if (!t || typeof t !== 'object') return null;
+      const url = typeof t.url === 'string' ? t.url.trim() : '';
+      if (!url || isBlankUrl(url)) return null;
+      const title = (typeof t.title === 'string' && t.title.trim()) ? t.title.trim() : url;
+      const favIconUrl = typeof t.favIconUrl === 'string' ? t.favIconUrl : '';
+      return { title, url, favIconUrl };
+    })
+    .filter(Boolean);
+
+  if (validTabs.length === 0) return null;
+
+  const timestamp = (typeof raw.timestamp === 'number' && !isNaN(raw.timestamp))
+    ? raw.timestamp
+    : Date.now() + index;
+
+  let id = (typeof raw.id === 'string' && raw.id.trim()) ? raw.id.trim() : '';
+  if (!id || existingIds.has(id)) {
+    id = `session_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  existingIds.add(id);
+
+  const name = (typeof raw.name === 'string' && raw.name.trim())
+    ? raw.name.trim()
+    : `Imported Session ${index + 1}`;
+
+  const tags = Array.isArray(raw.tags)
+    ? [...new Set(raw.tags.filter(t => typeof t === 'string').map(t => t.trim().toLowerCase()).filter(Boolean))]
+    : [];
+
+  return { id, name, timestamp, tags, tabs: validTabs };
+}
+
+function handleImportFile(event) {
+  const input = event.target;
+  const file = input && input.files ? input.files[0] : null;
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onerror = () => {
+    input.value = '';
+    showToast("Failed to read the selected file.", "danger");
+  };
+  reader.onload = () => {
+    input.value = '';
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result || ''));
+    } catch (e) {
+      showToast("Invalid JSON file.", "danger");
+      return;
+    }
+
+    let rawList = [];
+    if (Array.isArray(parsed)) {
+      rawList = parsed;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.sessions)) {
+      rawList = parsed.sessions;
+    } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.tabs)) {
+      rawList = [parsed];
+    } else {
+      showToast("Unrecognized session file format.", "danger");
+      return;
+    }
+
+    const existingIds = new Set(savedSessions.map(s => s.id));
+    const imported = rawList
+      .map((item, idx) => normalizeImportedSession(item, idx, existingIds))
+      .filter(Boolean);
+
+    if (imported.length === 0) {
+      showToast("No valid sessions found in file.", "danger");
+      return;
+    }
+
+    const totalAfterImport = savedSessions.length + imported.length;
+    const updates = {};
+
+    if (totalAfterImport > maxSessionsLimit) {
+      const targetLimit = Math.min(totalAfterImport, 100);
+      const willPrune = totalAfterImport > 100 ? totalAfterImport - 100 : 0;
+      const msg = willPrune > 0
+        ? `Importing ${imported.length} session${imported.length === 1 ? '' : 's'} exceeds the maximum limit of 100. Increase your limit to 100 and prune ${willPrune} oldest session${willPrune === 1 ? '' : 's'}?`
+        : `Importing ${imported.length} session${imported.length === 1 ? '' : 's'} exceeds your limit of ${maxSessionsLimit}. Increase your limit to ${targetLimit} to keep all sessions?`;
+
+      if (!confirm(msg)) {
+        return;
+      }
+
+      maxSessionsLimit = targetLimit;
+      if (maxSessionsInput) maxSessionsInput.value = maxSessionsLimit;
+      updates.max_sessions = maxSessionsLimit;
+    }
+
+    const merged = [...savedSessions, ...imported];
+    if (merged.length > maxSessionsLimit) {
+      const overflow = merged.length - maxSessionsLimit;
+      const removed = merged.splice(0, overflow);
+      removed.forEach((s) => {
+        clearSchedule(s.id, false);
+        expandedSessionIds.delete(s.id);
+        openScheduleSessionIds.delete(s.id);
+        if (renamingSessionId === s.id) renamingSessionId = null;
+      });
+    }
+
+    savedSessions = merged;
+    updates.saved_sessions = savedSessions;
+
+    chrome.storage.local.set(updates, () => {
+      renderSessions();
+      settingsPanel.classList.remove('open');
+      showToast(`Imported ${imported.length} session${imported.length === 1 ? '' : 's'}!`, "success");
+    });
+  };
+
+  reader.readAsText(file);
+}
+
 // Clear all Saved Sessions
 function handleClearAll() {
   if (savedSessions.length === 0) {
@@ -496,6 +745,9 @@ function handleClearAll() {
   const confirmed = confirm("Are you sure you want to permanently delete all saved sessions?");
   if (confirmed) {
     savedSessions = [];
+    expandedSessionIds.clear();
+    openScheduleSessionIds.clear();
+    renamingSessionId = null;
     schedules.forEach(s => chrome.alarms.clear(s.id));
     schedules = [];
     chrome.storage.local.set({ saved_sessions: savedSessions, schedules: [] }, () => {
@@ -518,20 +770,34 @@ function handleMaxSessionsChange() {
     maxSessionsInput.value = 100;
   }
 
-  maxSessionsLimit = newLimit;
-  chrome.storage.local.set({ max_sessions: maxSessionsLimit });
+  // If new limit is lower than current sessions count, ask before pruning
+  if (savedSessions.length > newLimit) {
+    const overflowCount = savedSessions.length - newLimit;
+    const confirmed = confirm(
+      `Lowering the limit to ${newLimit} will permanently delete the ${overflowCount} oldest saved session${overflowCount === 1 ? '' : 's'}. Continue?`
+    );
+    if (!confirmed) {
+      maxSessionsInput.value = maxSessionsLimit;
+      return;
+    }
 
-  // If new limit is lower than current sessions count, ask to prune or prune immediately
-  if (savedSessions.length > maxSessionsLimit) {
-    const overflowCount = savedSessions.length - maxSessionsLimit;
-    // Prune immediately (FIFO - oldest are at the beginning of the array)
-    savedSessions.splice(0, overflowCount);
-    
-    chrome.storage.local.set({ saved_sessions: savedSessions }, () => {
+    maxSessionsLimit = newLimit;
+    // Prune oldest sessions (FIFO - oldest are at the beginning of the array)
+    const removed = savedSessions.splice(0, overflowCount);
+    removed.forEach((s) => {
+      clearSchedule(s.id, false);
+      expandedSessionIds.delete(s.id);
+      openScheduleSessionIds.delete(s.id);
+      if (renamingSessionId === s.id) renamingSessionId = null;
+    });
+
+    chrome.storage.local.set({ max_sessions: maxSessionsLimit, saved_sessions: savedSessions }, () => {
       renderSessions();
-      showToast(`Pruned ${overflowCount} oldest sessions to match new limit of ${maxSessionsLimit}.`, "success");
+      showToast(`Pruned ${overflowCount} oldest session${overflowCount === 1 ? '' : 's'} to match new limit of ${maxSessionsLimit}.`, "success");
     });
   } else {
+    maxSessionsLimit = newLimit;
+    chrome.storage.local.set({ max_sessions: maxSessionsLimit });
     showToast(`Maximum limit set to ${maxSessionsLimit} sessions.`, "success");
   }
 }
@@ -610,22 +876,16 @@ function sessionMatches(session, q) {
 
 
 
-// Fetch Favicon Helper
+// Return locally stored favicon URL only (no third-party network requests)
 function getFaviconUrl(url, originalFavicon) {
-  if (originalFavicon && !originalFavicon.startsWith('chrome://') && !originalFavicon.startsWith('about:')) {
+  if (
+    originalFavicon &&
+    !originalFavicon.startsWith('chrome://') &&
+    !originalFavicon.startsWith('about:') &&
+    !originalFavicon.startsWith('edge://')
+  ) {
     return originalFavicon;
   }
-  
-  try {
-    const parsedUrl = new URL(url);
-    if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
-      return `https://www.google.com/s2/favicons?domain=${parsedUrl.hostname}&sz=32`;
-    }
-  } catch (e) {
-    // Leave it to default fallback icon
-  }
-  
-  // Return standard icon SVG marker data URI or empty string for default icon css
   return '';
 }
 
@@ -696,12 +956,31 @@ function renderSessions() {
         (sch.repeat !== 'none' ? ' · ' + sch.repeat : '')
       : '';
 
+    const isRenaming = renamingSessionId === session.id;
+
     // Card Header
     const cardHeader = document.createElement('div');
     cardHeader.className = 'session-card-header';
     cardHeader.innerHTML = `
       <div class="session-info">
-        <div class="session-name" title="${escapeHtml(session.name)}">${escapeHtml(session.name)}</div>
+        ${isRenaming ? `
+          <form class="rename-form" autocomplete="off">
+            <input type="text" class="rename-input" value="${escapeHtml(session.name)}" aria-label="Rename session">
+            <button type="submit" class="rename-action-btn rename-save-btn" title="Save name" aria-label="Save name">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </button>
+            <button type="button" class="rename-action-btn rename-cancel-btn" title="Cancel rename" aria-label="Cancel rename">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </form>
+        ` : `
+          <div class="session-name" title="${escapeHtml(session.name)}">${escapeHtml(session.name)}</div>
+        `}
         <div class="session-meta">
           <span class="session-date">${dateStr}</span>
           <span class="tab-badge">${tabCountText}</span>
@@ -713,6 +992,12 @@ function renderSessions() {
         </div>
       </div>
       <div class="session-actions">
+        <button class="action-btn rename-btn" title="Rename Session" aria-label="Rename Session">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
+        </button>
         <button class="action-btn add-tab-btn" title="Add Current Tab to Session">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -746,6 +1031,39 @@ function renderSessions() {
       </div>
     `;
 
+    // Wire up inline rename form when active
+    if (isRenaming) {
+      const renameForm = cardHeader.querySelector('.rename-form');
+      const renameInput = renameForm.querySelector('.rename-input');
+      const renameCancelBtn = renameForm.querySelector('.rename-cancel-btn');
+
+      renameForm.addEventListener('click', (e) => e.stopPropagation());
+      renameForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        renameSession(session.id, renameInput.value);
+      });
+      renameCancelBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        renamingSessionId = null;
+        renderSessions();
+      });
+      renameInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          renamingSessionId = null;
+          renderSessions();
+        }
+      });
+
+      requestAnimationFrame(() => {
+        renameInput.focus();
+        renameInput.select();
+      });
+    }
+
     // Accordion click toggle
     cardHeader.addEventListener('click', () => {
       const isExpanded = card.classList.contains('expanded');
@@ -773,6 +1091,10 @@ function renderSessions() {
       e.stopPropagation();
     });
 
+    cardHeader.querySelector('.rename-btn').addEventListener('click', () => {
+      renamingSessionId = renamingSessionId === session.id ? null : session.id;
+      renderSessions();
+    });
     cardHeader.querySelector('.add-tab-btn').addEventListener('click', () => addActiveTabToSession(session.id));
     cardHeader.querySelector('.restore-btn').addEventListener('click', () => restoreSession(session.id));
     cardHeader.querySelector('.delete-btn').addEventListener('click', () => deleteSession(session.id));
@@ -783,7 +1105,7 @@ function renderSessions() {
 
     // Schedule Panel
     const schedulePanel = document.createElement('div');
-    schedulePanel.className = 'schedule-panel hidden';
+    schedulePanel.className = 'schedule-panel' + (openScheduleSessionIds.has(session.id) ? '' : ' hidden');
     schedulePanel.innerHTML = `
       <input type="datetime-local" class="sch-when" aria-label="Schedule restoration date and time">
       <select class="sch-repeat" aria-label="Schedule recurrence">
@@ -810,7 +1132,13 @@ function renderSessions() {
     }
 
     cardHeader.querySelector('.schedule-btn').addEventListener('click', () => {
+      const willOpen = schedulePanel.classList.contains('hidden');
       schedulePanel.classList.toggle('hidden');
+      if (willOpen) {
+        openScheduleSessionIds.add(session.id);
+      } else {
+        openScheduleSessionIds.delete(session.id);
+      }
     });
     schedulePanel.querySelector('.sch-set').addEventListener('click', () => {
       const v = schedulePanel.querySelector('.sch-when').value;
@@ -924,6 +1252,14 @@ function renderSessions() {
           </svg>
           <span>Add URL</span>
         </button>
+        <button class="add-tab-action-btn export-session-btn" title="Export this session as JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Export</span>
+        </button>
       </div>
       <form class="custom-url-form hidden" autocomplete="off">
         <div class="custom-url-inputs">
@@ -941,6 +1277,12 @@ function renderSessions() {
       e.preventDefault();
       e.stopPropagation();
       addActiveTabToSession(session.id);
+    });
+
+    addTabContainer.querySelector('.export-session-btn').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exportSingleSession(session.id);
     });
 
     const customUrlForm = addTabContainer.querySelector('.custom-url-form');
@@ -998,7 +1340,7 @@ function renderSessions() {
       appMain.scrollTop = Math.min(prevMainScrollTop, maxMainScroll);
     }
     detailsScrollMap.forEach((savedScrollTop, sid) => {
-      const card = sessionsList.querySelector(`.session-card[data-id="${sid}"]`);
+      const card = sessionsList.querySelector(`.session-card[data-id="${CSS.escape(sid)}"]`);
       if (card) {
         const details = card.querySelector('.session-card-details');
         if (details) {
